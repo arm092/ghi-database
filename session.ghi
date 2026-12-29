@@ -1,0 +1,67 @@
+namespace arm092.database
+
+import context "go:context"
+import sql "go:database/sql"
+
+public class Session {
+	private ctx context.Context
+	private driver string
+	private pool * sql.DB
+	private tx * sql.Tx
+
+	constructor(ctx context.Context, driver string, pool *sql.DB, tx *sql.Tx) {
+		this.ctx = ctx
+		this.driver = driver
+		this.pool = pool
+		this.tx = tx
+	}
+	public func getDialect() string {
+		return this.driver
+	}
+	public func table(name string) Query {
+		return new Query(this, name)
+	}
+	public func exec(statement string, args []any = nil) sql.Result {
+		if this.tx != nil {
+			return this.tx.ExecContext(this.ctx, statement, args ...)
+		}
+
+		return this.pool.ExecContext(this.ctx, statement, args ...)
+	}
+	public func raw(statement string, args []any = nil) *sql.Rows {
+		if this.tx != nil {
+			return this.tx.QueryContext(this.ctx, statement, args ...)
+		}
+
+		return this.pool.QueryContext(this.ctx, statement, args ...)
+	}
+	public func row(statement string, args []any = nil) *sql.Row {
+		if this.tx != nil {
+			return this.tx.QueryRowContext(this.ctx, statement, args ...)
+		}
+
+		return this.pool.QueryRowContext(this.ctx, statement, args ...)
+	}
+	public func batch(table string, columns []string, rows [][]any) {
+		if this.driver != "clickhouse" {
+			throw new DatabaseError("Batch requires ClickHouse")
+		}
+		statement := insertPrefix(this.driver, table, columns)
+		if len(rows) == 0 {
+			throw new DatabaseError("Empty batch")
+		}
+		for _, row := range rows {
+			if len(row) != len(columns) {
+				throw new DatabaseError("Wrong batch width")
+			}
+		}
+		tx := this.pool.BeginTx(this.ctx, nil)
+		defer rollback(tx)
+		stmt := tx.PrepareContext(this.ctx, statement)
+		defer stmt.Close()
+		for _, row := range rows {
+			stmt.ExecContext(this.ctx, row ...)
+		}
+		tx.Commit()
+	}
+}

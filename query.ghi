@@ -1,0 +1,100 @@
+namespace arm092.database
+
+import sql "go:database/sql"
+import strconv "go:strconv"
+import strings "go:strings"
+
+public class Query {
+	private session Session
+	private driver string
+	private table string
+	private filters []string
+	private values []any
+	private order string
+	private page string
+
+	constructor(session Session, table string) {
+		this.session = session
+		this.driver = session.getDialect()
+		identifier(this.driver, table)
+		this.table = table
+	}
+	public func where(column string, value any) Query {
+		key := identifier(this.driver, column)
+		if value == nil {
+			this.filters = append(this.filters, key + " IS NULL")
+		} else {
+			this.values = append(this.values, value)
+			this.filters = append(this.filters, key + " = " + marker(this.driver, len(this.values)))
+		}
+
+		return this
+	}
+	public func orderBy(column string, descending bool = false) Query {
+		this.order = " ORDER BY " + identifier(this.driver, column)
+		if descending {
+			this.order += " DESC"
+		}
+
+		return this
+	}
+	public func limit(count int, offset int = 0) Query {
+		if count < 1 || offset < 0 {
+			throw new DatabaseError("Invalid limit or offset")
+		}
+		this.page = " LIMIT " + strconv.Itoa(count) + " OFFSET " + strconv.Itoa(offset)
+
+		return this
+	}
+	private func condition() string {
+		if len(this.filters) == 0 {
+			return ""
+		}
+
+		return " WHERE " + strings.Join(this.filters, " AND ")
+	}
+	public func fetch(columns []string) *sql.Rows {
+		statement := "SELECT " + names(this.driver, columns) + " FROM " + identifier(this.driver, this.table)
+
+		return this.session.raw(statement + this.condition() + this.order + this.page, this.values)
+	}
+	public func insert(columns []string, values []any) sql.Result {
+		if len(this.filters) != 0 || this.order != "" || this.page != "" {
+			throw new DatabaseError("Insert requires a plain table")
+		}
+		if len(columns) != len(values) {
+			throw new DatabaseError("Wrong insert width")
+		}
+		slots := []string{}
+		for i := range values {
+			slots = append(slots, marker(this.driver, i + 1))
+		}
+
+		return this.session.exec(insertPrefix(this.driver, this.table, columns) + " VALUES (" + strings.Join(slots, ", ") + ")", values)
+	}
+	private func checkWrite() {
+		if this.driver == "clickhouse" {
+			throw new DatabaseError("ClickHouse mutations require explicit SQL")
+		}
+		if len(this.filters) == 0 || this.order != "" || this.page != "" {
+			throw new DatabaseError("Write requires filters and no order or limit")
+		}
+	}
+	public func update(column string, value any) sql.Result {
+		this.checkWrite()
+		slot := marker(this.driver, len(this.values) + 1)
+		args := append([]any{
+			value,
+		}, this.values ...)
+		if this.driver == "postgres" {
+			args = append(this.values, value)
+		}
+
+		return this.session.exec("UPDATE " + identifier(this.driver, this.table) + " SET " + identifier(this.driver, column) + " = " + slot + this.condition(), args)
+	}
+	public func delete() sql.Result {
+		this.checkWrite()
+
+		return this.session.exec("DELETE FROM " + identifier(this.driver, this.table) + this.condition(), this.values)
+	}
+}

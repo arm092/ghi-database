@@ -1,0 +1,7 @@
+namespace arm092.database
+
+public class DatabaseError extends Exception {
+	constructor(message string) {
+		parent(message)
+	}
+}

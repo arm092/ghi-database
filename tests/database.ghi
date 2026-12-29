@@ -1,0 +1,147 @@
+namespace tests
+import arm092.database.Database
+import arm092.database.DatabaseError
+import arm092.database.Session
+import context "go:context"
+import os "go:os"
+import strconv "go:strconv"
+import testing "go:testing"
+import time "go:time"
+
+private func exercise(t *testing.T, driver string, dsn string) {
+	if dsn == "" {
+		t.Skip("No test DSN for " + driver)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20 * time.Second)
+	defer cancel()
+	db := new Database(driver, dsn)
+	defer db.close()
+	db.ping(ctx)
+	s := db.session(ctx)
+	table := "items_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	ddl := " (id INTEGER, label TEXT)"
+	if driver == "clickhouse" {
+		ddl = " (id Int64, label String) ENGINE=Memory"
+	}
+	s.exec("CREATE TABLE " + table + ddl)
+	defer s.exec("DROP TABLE " + table)
+	cols := []string{
+		"id",
+		"label",
+	}
+	label := "O'Reilly ? $1"
+	s.table(table).insert(cols, []any{
+		int64(1),
+		label,
+	})
+	if driver == "clickhouse" {
+		s.batch(table, cols, [][]any{
+			{
+				int64(2),
+				label,
+			},
+			{
+				int64(3),
+				"other",
+			},
+		})
+		blocked := false
+		try {
+			db.transaction(ctx, func(tx Session) {})
+		} catch err DatabaseError {
+			blocked = true
+		}
+		if !blocked {
+			t.Fatal("unsupported transaction")
+		}
+	} else {
+		db.transaction(ctx, func(tx Session) {
+			tx.table(table).insert(cols, []any{
+				2,
+				"old",
+			})
+			tx.table(table).where("id", 2).update("label", label)
+		})
+		failed := false
+		try {
+			db.transaction(ctx, func(tx Session) {
+				tx.exec("DELETE FROM " + table)
+				var n int
+				tx.row("SELECT COUNT(*) FROM " + table).Scan(&n)
+				if n != 0 {
+					t.Fatal("wrong transaction")
+				}
+				throw new DatabaseError("abort")
+			})
+		} catch err DatabaseError {
+			failed = err.message == "abort"
+		}
+		if !failed {
+			t.Fatal("expected rollback")
+		}
+	}
+	rows := s.table(table).where("label", label).orderBy("id", true).limit(1, 1).fetch(cols)
+	defer rows.Close()
+	var id int64
+	var got string
+	if !rows.Next() {
+		t.Fatal("missing page")
+	}
+	rows.Scan(&id, &got)
+	if id != 1 || got != label || rows.Next() {
+		t.Fatal("bad page")
+	}
+	rows.Err()
+	rows.Close()
+	slot := "?"
+	if driver == "postgres" {
+		slot = "$1"
+	}
+	raw := s.raw("SELECT count(*) FROM " + table + " WHERE label = " + slot, []any{
+		label,
+	})
+	defer raw.Close()
+	if !raw.Next() {
+		t.Fatal("missing count")
+	}
+	var count int
+	raw.Scan(&count)
+	raw.Close()
+	if count != 2 {
+		t.Fatal("bad rollback or binding")
+	}
+	if driver != "clickhouse" {
+		s.table(table).where("id", 1).delete()
+	}
+	blocked := false
+	try {
+		s.table(table).delete()
+	} catch err DatabaseError {
+		blocked = true
+	}
+	if !blocked {
+		t.Fatal("unsafe delete")
+	}
+	blocked = false
+	try {
+		s.table("x; DROP TABLE y")
+	} catch err DatabaseError {
+		blocked = true
+	}
+	if !blocked {
+		t.Fatal("unsafe identifier")
+	}
+}
+
+func TestSQLite(t *testing.T) {
+	exercise(t, "sqlite", ":memory:")
+}
+func TestMySQL(t *testing.T) {
+	exercise(t, "mysql", os.Getenv("GHI_MYSQL"))
+}
+func TestPostgres(t *testing.T) {
+	exercise(t, "postgres", os.Getenv("GHI_POSTGRES"))
+}
+func TestClickHouse(t *testing.T) {
+	exercise(t, "clickhouse", os.Getenv("GHI_CLICKHOUSE"))
+}

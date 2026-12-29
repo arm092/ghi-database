@@ -1,0 +1,40 @@
+namespace arm092.database
+
+import regexp "go:regexp"
+import strconv "go:strconv"
+import strings "go:strings"
+
+private func identifier(driver string, name string) string {
+	if !regexp.MatchString("^[A-Za-z_][A-Za-z0-9_]*$", name) {
+		throw new DatabaseError("Invalid SQL identifier")
+	}
+	if driver == "mysql" || driver == "clickhouse" {
+		return "`" + name + "`"
+	}
+
+	return "\"" + name + "\""
+}
+
+private func names(driver string, columns []string) string {
+	if len(columns) == 0 {
+		throw new DatabaseError("Columns required")
+	}
+	result := []string{}
+	for _, name := range columns {
+		result = append(result, identifier(driver, name))
+	}
+
+	return strings.Join(result, ", ")
+}
+
+private func insertPrefix(driver string, table string, columns []string) string {
+	return "INSERT INTO " + identifier(driver, table) + " (" + names(driver, columns) + ")"
+}
+
+private func marker(driver string, position int) string {
+	if driver == "postgres" {
+		return "$" + strconv.Itoa(position)
+	}
+
+	return "?"
+}

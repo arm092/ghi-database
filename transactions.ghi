@@ -1,0 +1,14 @@
+namespace arm092.database
+
+import sql "go:database/sql"
+import errors "go:errors"
+
+private func rollback(tx *sql.Tx) {
+	try {
+		tx.Rollback()
+	} catch err GoError {
+		if !errors.Is(err.cause, sql.ErrTxDone) {
+			throw err
+		}
+	}
+}

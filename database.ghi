@@ -1,0 +1,47 @@
+namespace arm092.database
+
+import context "go:context"
+import sql "go:database/sql"
+import _ "go:github.com/ClickHouse/clickhouse-go/v2"
+import _ "go:github.com/go-sql-driver/mysql"
+import _ "go:github.com/jackc/pgx/v5/stdlib"
+import _ "go:modernc.org/sqlite"
+
+public class Database {
+	private pool * sql.DB
+	private driver string
+
+	constructor(driver string, dsn string) {
+		this.driver = driver
+		if driver == "postgres" {
+			driver = "pgx"
+		} else if driver != "sqlite" && driver != "mysql" && driver != "clickhouse" {
+			throw new DatabaseError("Unsupported driver")
+		}
+		this.pool = sql.Open(driver, dsn)
+		if driver == "sqlite" {
+			this.pool.SetMaxOpenConns(1)
+		}
+	}
+	public func close() {
+		this.pool.Close()
+	}
+	public func getPool() *sql.DB {
+		return this.pool
+	}
+	public func ping(ctx context.Context) {
+		this.pool.PingContext(ctx)
+	}
+	public func session(ctx context.Context) Session {
+		return new Session(ctx, this.driver, this.pool, nil)
+	}
+	public func transaction(ctx context.Context, run func(Session)) {
+		if this.driver == "clickhouse" {
+			throw new DatabaseError("Transactions are unavailable on ClickHouse")
+		}
+		tx := this.pool.BeginTx(ctx, nil)
+		defer rollback(tx)
+		run(new Session(ctx, this.driver, this.pool, tx))
+		tx.Commit()
+	}
+}
