@@ -3,7 +3,7 @@
 Requires Ghi 1.0.0.
 
 ```sh
-mojave add arm092/database https://github.com/arm092/ghi-database.git v0.1.0
+mojave add arm092/database https://github.com/arm092/ghi-database.git v0.1.1
 ```
 
 Use Ghi and Mojave. Run `mojave install` and `ghi test -v .` from this checkout.
@@ -57,3 +57,5 @@ For ClickHouse use Session.batch(table, columns, rows) with [][]any matching the
 column types for buffered inserts. The batch uses the driver prepare/send protocol.
 General transaction and builder update/delete raise DatabaseError on ClickHouse.
 Use explicit SQL for engine-specific operations.
+
+Requires Mojave 1.0.0 and a compiler embedding Mojave 1.0.0 for named libraries.

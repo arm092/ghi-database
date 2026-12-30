@@ -1,4 +1,5 @@
 {
+  "name": "arm092/database",
   "version": 1,
   "dependencies": {},
   "goDependencies": {
